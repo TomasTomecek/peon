@@ -234,8 +234,8 @@ systemd-run --quiet --unit=peon-job-<id>.service --uid=<user> \
   --setenv=XDG_RUNTIME_DIR=/run/user/<uid> \
   --setenv=DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/<uid>/bus \
   --property="ExecStopPost=-/usr/libexec/peon/stop-user-unit peon-job-<id>.service" \
-  --property=StandardOutput=truncate:/var/lib/peon/output/<job_id>.stdout \
-  --property=StandardError=truncate:/var/lib/peon/output/<job_id>.stderr \
+  --property=StandardOutput=append:/var/lib/peon/output/<job_id>.stdout \
+  --property=StandardError=append:/var/lib/peon/output/<job_id>.stderr \
   --collect --wait -- \
   /usr/bin/systemd-run --user --quiet --unit=peon-job-<id>.service --service-type=exec \
   --expand-environment=no --property=RuntimeMaxSec=<timeout> --collect --wait --pipe -- \
