@@ -113,13 +113,20 @@ func (x *Systemd) bin(p, def string) string {
 // own stdin, stdout and stderr to PID 1 over D-Bus, and under SELinux
 // PID 1 (init_t) may not read or write pipes created by a service
 // process, so PID 1 drops the connection ("Connection reset by peer").
-// Instead PID 1 opens the output files itself (StandardOutput=append:),
-// so no file descriptor crosses the bus, and peon follows the files.
-// append:, not truncate:, because systemd reopens them for every command
-// of the unit, and the ExecStopPost= helper of user jobs would otherwise
-// empty them after the job ran. Run removes stale files first. For
-// user jobs the inner "systemd-run --user --pipe" passes the outer unit's
-// descriptors, which PID 1 opened, not peon's pipes.
+// Instead PID 1 opens the output files itself (StandardOutput=truncate:
+// for root jobs, StandardOutput=append: for user jobs), so no file
+// descriptor crosses the bus, and peon follows the files. Root jobs use
+// truncate: because append: opens the file with O_APPEND, and under
+// SELinux dbus-broker (system_dbusd_t) may receive a var_lib_t file
+// opened for write but not one opened with O_APPEND, so a root job
+// whose output fd crosses the system bus (systemctl -M, systemd-run
+// --pipe) fails with "Connection reset by peer". Root jobs run a single
+// command and Run removes stale files first, so truncate: loses nothing.
+// User jobs keep append:, because systemd reopens the files for every
+// command of the unit, and the ExecStopPost= helper of user jobs would
+// otherwise empty them after the job ran. For user jobs the inner
+// "systemd-run --user --pipe" passes the outer unit's descriptors over
+// the user bus, not the system bus.
 //
 // Root jobs set SELinuxContext= to unconfined_service_t. Without it,
 // PID 1 (init_t) executing /bin/bash (shell_exec_t) transitions to
@@ -152,10 +159,6 @@ func (x *Systemd) Args(s Spec, uid, outDir string) []string {
 	unit := UnitName(s.JobID)
 	shell := []string{"/bin/bash", "--noprofile", "--norc", "-c", s.Command}
 	outPath, errPath := OutputPaths(outDir, s.JobID)
-	outProps := []string{
-		"--property=StandardOutput=append:" + outPath,
-		"--property=StandardError=append:" + errPath,
-	}
 	if s.User == "" || s.User == "root" {
 		return append([]string{
 			"--quiet",
@@ -167,7 +170,8 @@ func (x *Systemd) Args(s Spec, uid, outDir string) []string {
 			"--expand-environment=no",
 			runtime,
 			"--property=" + RootSELinuxContext,
-			outProps[0], outProps[1],
+			"--property=StandardOutput=truncate:" + outPath,
+			"--property=StandardError=truncate:" + errPath,
 			"--collect", "--wait",
 			"--",
 		}, shell...)
@@ -185,7 +189,8 @@ func (x *Systemd) Args(s Spec, uid, outDir string) []string {
 		"--setenv=XDG_RUNTIME_DIR=" + rundir,
 		"--setenv=DBUS_SESSION_BUS_ADDRESS=unix:path=" + rundir + "/bus",
 		"--property=ExecStopPost=-" + x.bin(x.StopHelper, StopUserUnit) + " " + unit,
-		outProps[0], outProps[1],
+		"--property=StandardOutput=append:" + outPath,
+		"--property=StandardError=append:" + errPath,
 		"--collect", "--wait",
 		"--",
 	}

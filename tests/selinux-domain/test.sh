@@ -38,8 +38,8 @@ run_as_root() {
         --uid=root --working-directory=/ --service-type=exec \
         --expand-environment=no --property=RuntimeMaxSec=60 \
         --property=SELinuxContext=system_u:system_r:unconfined_service_t:s0 \
-        "--property=StandardOutput=append:$out" \
-        "--property=StandardError=append:$err" \
+        "--property=StandardOutput=truncate:$out" \
+        "--property=StandardError=truncate:$err" \
         --collect --wait -- \
         /bin/bash --noprofile --norc -c "$cmd" || rc=$?
     cat "$out" "$err" 2>/dev/null || true
@@ -79,3 +79,8 @@ cd "${d}" && pwd')"
 
 # The shell runs in unconfined_service_t, not initrc_t.
 check domain system_u:system_r:unconfined_service_t:s0 "$(run_as_root peon-job-S3.service 'id -Z')"
+
+# A root job whose output fd crosses the system bus (--pipe) must succeed:
+# dbus-broker (system_dbusd_t) may receive var_lib_t files opened with
+# truncate: (write), whereas append: (O_APPEND) is denied.
+run_as_root peon-job-S5.service 'systemd-run --pipe --wait true'

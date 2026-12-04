@@ -19,8 +19,8 @@ func TestArgsPassCommandAsOneArgument(t *testing.T) {
 		"--description=peon job 01JBQ3Y8Z4K7M2N5P6R8S9T0VW", "--uid=root", "--working-directory=/",
 		"--service-type=exec", "--expand-environment=no", "--property=RuntimeMaxSec=90",
 		"--property=SELinuxContext=system_u:system_r:unconfined_service_t:s0",
-		"--property=StandardOutput=append:/out/01JBQ3Y8Z4K7M2N5P6R8S9T0VW.stdout",
-		"--property=StandardError=append:/out/01JBQ3Y8Z4K7M2N5P6R8S9T0VW.stderr",
+		"--property=StandardOutput=truncate:/out/01JBQ3Y8Z4K7M2N5P6R8S9T0VW.stdout",
+		"--property=StandardError=truncate:/out/01JBQ3Y8Z4K7M2N5P6R8S9T0VW.stderr",
 		"--collect", "--wait", "--",
 		"/bin/bash", "--noprofile", "--norc", "-c", cmd}
 	if strings.Join(args, "\x00") != strings.Join(want, "\x00") {
@@ -57,8 +57,8 @@ out=; err=
 for a in "$@"; do
   case "$a" in
     --) break ;;
-    --property=StandardOutput=append:*) out=${a#*append:} ;;
-    --property=StandardError=append:*) err=${a#*append:} ;;
+    --property=StandardOutput=append:*|--property=StandardOutput=truncate:*) out=${a#*:} ;;
+    --property=StandardError=append:*|--property=StandardError=truncate:*) err=${a#*:} ;;
   esac
 done
 while [ "$1" != "--" ]; do shift; done; shift
