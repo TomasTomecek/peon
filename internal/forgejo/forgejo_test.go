@@ -49,6 +49,79 @@ func TestListRepoCommentsPaginates(t *testing.T) {
 	}
 }
 
+func TestListRepoCommentsReadsPast200Pages(t *testing.T) {
+	since := time.Date(2026, 10, 29, 10, 0, 0, 0, time.UTC)
+	const total = 10050
+	var requests int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+		start := (page - 1) * pageSize
+		if start >= total {
+			json.NewEncoder(w).Encode([]Comment{})
+			return
+		}
+		n := pageSize
+		if start+n > total {
+			n = total - start
+		}
+		out := make([]Comment, n)
+		for i := range out {
+			out[i] = Comment{ID: int64(start + i + 1)}
+		}
+		json.NewEncoder(w).Encode(out)
+	}))
+	defer srv.Close()
+
+	c, _ := New(srv.URL, "t", "ua")
+	got, err := c.ListRepoComments(context.Background(), "ops/infra", since)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != total {
+		t.Fatalf("got %d comments, want %d", len(got), total)
+	}
+	seen := make(map[int64]bool, total)
+	for _, comment := range got {
+		if seen[comment.ID] {
+			t.Fatalf("comment %d returned twice", comment.ID)
+		}
+		seen[comment.ID] = true
+	}
+	if requests <= 200 {
+		t.Fatalf("%d requests, want more than 200 pages", requests)
+	}
+}
+
+func TestListRepoCommentsRepeatedPage(t *testing.T) {
+	since := time.Date(2026, 10, 29, 10, 0, 0, 0, time.UTC)
+	var requests int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		out := make([]Comment, pageSize)
+		for i := range out {
+			out[i] = Comment{ID: int64(i + 1)}
+		}
+		json.NewEncoder(w).Encode(out)
+	}))
+	defer srv.Close()
+
+	c, _ := New(srv.URL, "t", "ua")
+	_, err := c.ListRepoComments(context.Background(), "ops/infra", since)
+	if !errors.Is(err, ErrPageRepeated) {
+		t.Fatalf("error = %v, want ErrPageRepeated", err)
+	}
+	if !strings.Contains(err.Error(), "ops/infra") || !strings.Contains(err.Error(), "page 2") {
+		t.Fatalf("error %q does not name the repo and page", err)
+	}
+	if requests != 2 {
+		t.Fatalf("%d requests, want 2", requests)
+	}
+	if Transient(err) {
+		t.Fatalf("ErrPageRepeated treated as transient: %v", err)
+	}
+}
+
 func TestCreateCommentAndErrors(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {

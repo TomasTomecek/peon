@@ -481,6 +481,52 @@ func TestQueuedApprovalExpiresBehindLongJob(t *testing.T) {
 	}
 }
 
+// firstRepoFailsForgejo fails ListRepoComments for one repo with
+// ErrPageRepeated and delegates everything else to the fake.
+type firstRepoFailsForgejo struct {
+	inner    *fakeForgejo
+	failRepo string
+}
+
+func (f *firstRepoFailsForgejo) ListRepoComments(ctx context.Context, r string, since time.Time) ([]forgejo.Comment, error) {
+	if r == f.failRepo {
+		return nil, forgejo.ErrPageRepeated
+	}
+	return f.inner.ListRepoComments(ctx, r, since)
+}
+
+func (f *firstRepoFailsForgejo) GetComment(ctx context.Context, r string, id int64) (forgejo.Comment, error) {
+	return f.inner.GetComment(ctx, r, id)
+}
+
+func (f *firstRepoFailsForgejo) ListCommentReactions(ctx context.Context, r string, id int64) ([]forgejo.Reaction, error) {
+	return f.inner.ListCommentReactions(ctx, r, id)
+}
+
+func (f *firstRepoFailsForgejo) CreateComment(ctx context.Context, r string, iss int64, body string) (forgejo.Comment, error) {
+	return f.inner.CreateComment(ctx, r, iss, body)
+}
+
+func TestFirstStartRepeatedPageMovesOnToNextRepo(t *testing.T) {
+	h := &harness{t: t, clock: &clock{t: time.Date(2026, 10, 29, 10, 0, 0, 0, time.UTC)}, dir: t.TempDir()}
+	h.fj = newFakeForgejo(h.clock)
+	h.loki = &fakeLoki{}
+	h.exec = &fakeExec{}
+	h.open()
+	h.d.cfg.Forgejo.Repos = []string{repo, "ops/other"}
+	h.d.fj.(*tracked).inner = &firstRepoFailsForgejo{inner: h.fj, failRepo: repo}
+	h.tick()
+	if _, ok := h.st.Cursors["ops/other"]; !ok {
+		t.Fatal("no cursor saved for the second repo after the first repo failed with ErrPageRepeated")
+	}
+	if _, ok := h.st.Cursors[repo]; ok {
+		t.Fatal("cursor saved for the repo whose first list failed")
+	}
+	if h.d.fjFailures != 0 || !h.d.fjNext.IsZero() {
+		t.Fatalf("ErrPageRepeated started a backoff: failures %d, next %v", h.d.fjFailures, h.d.fjNext)
+	}
+}
+
 func TestFirstStartMarksExistingRunCommentsHandled(t *testing.T) {
 	h := &harness{t: t, clock: &clock{t: time.Date(2026, 10, 29, 10, 0, 0, 0, time.UTC)}, dir: t.TempDir()}
 	h.fj = newFakeForgejo(h.clock)

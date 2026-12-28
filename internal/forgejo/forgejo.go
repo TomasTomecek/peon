@@ -164,11 +164,20 @@ func (c *Client) do(ctx context.Context, method, p string, q url.Values, in, out
 	return json.NewDecoder(io.LimitReader(resp.Body, 16<<20)).Decode(out)
 }
 
+// ErrPageRepeated is returned by ListRepoComments when a full page holds
+// no comment ID new to this read, so the list cannot be trusted to end.
+// The returned error names the repo and the page that repeated.
+var ErrPageRepeated = errors.New("forgejo: page repeated")
+
 // ListRepoComments returns all issue and PR comments in repo updated at or
-// after since, following pagination.
+// after since, following pagination to the end of the list, however many
+// pages that takes. A comment already read is not returned twice. If a
+// full page holds no comment ID new to this read, it returns
+// ErrPageRepeated instead of looping on the same page forever.
 func (c *Client) ListRepoComments(ctx context.Context, repo string, since time.Time) ([]Comment, error) {
 	owner, name := splitRepo(repo)
 	var all []Comment
+	seen := make(map[int64]bool)
 	for page := 1; ; page++ {
 		q := url.Values{
 			"since": {since.UTC().Format(time.RFC3339)},
@@ -179,12 +188,20 @@ func (c *Client) ListRepoComments(ctx context.Context, repo string, since time.T
 		if err := c.do(ctx, http.MethodGet, "/repos/"+owner+"/"+name+"/issues/comments", q, nil, &batch); err != nil {
 			return nil, err
 		}
-		all = append(all, batch...)
+		newCount := 0
+		for _, comment := range batch {
+			if seen[comment.ID] {
+				continue
+			}
+			seen[comment.ID] = true
+			all = append(all, comment)
+			newCount++
+		}
 		if len(batch) < pageSize {
 			return all, nil
 		}
-		if page >= 200 {
-			return nil, errors.New("forgejo: more than 200 pages of comments; refusing to continue")
+		if newCount == 0 {
+			return nil, fmt.Errorf("%w: %s page %d holds no new comment IDs", ErrPageRepeated, repo, page)
 		}
 	}
 }
@@ -234,6 +251,9 @@ func parseRetryAfter(v string, now time.Time) time.Duration {
 // than a problem with one request, such as a 404 for a deleted comment.
 func Transient(err error) bool {
 	if err == nil {
+		return false
+	}
+	if errors.Is(err, ErrPageRepeated) {
 		return false
 	}
 	var he *HTTPError
